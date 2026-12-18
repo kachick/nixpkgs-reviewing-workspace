@@ -16,7 +16,7 @@ func TestAssetNameFor(t *testing.T) {
 	}{
 		{"amd64", "linux", "X64-Linux"},
 		{"arm64", "linux", "ARM64-Linux"},
-		{"amd64", "darwin", "X64-macOS"},
+		{"amd64", "darwin", ""},
 		{"arm64", "darwin", "ARM64-macOS"},
 		{"386", "linux", ""},
 		{"amd64", "windows", ""},

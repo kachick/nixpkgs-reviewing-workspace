@@ -23,7 +23,6 @@ func (r Runner) AssetName() string {
 var NixByAssetName = map[string]NixSystem{
 	"X64-Linux":   {Platform: "x86_64-linux", Tier: 1},
 	"ARM64-Linux": {Platform: "aarch64-linux", Tier: 2},
-	"X64-macOS":   {Platform: "x86_64-darwin", Tier: 2},
 	"ARM64-macOS": {Platform: "aarch64-darwin", Tier: 3},
 }
 

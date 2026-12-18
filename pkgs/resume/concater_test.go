@@ -10,7 +10,6 @@ func TestConcatReports_RealData(t *testing.T) {
 	paths := []string{
 		"snapshots/nixpkgs-review-files-pr-489308-X64-Linux/pr-489308/report.md",
 		"snapshots/nixpkgs-review-files-pr-489308-ARM64-Linux/pr-489308/report.md",
-		"snapshots/nixpkgs-review-files-pr-489308-X64-macOS/pr-489308/report.md",
 		"snapshots/nixpkgs-review-files-pr-489308-ARM64-macOS/pr-489308/report.md",
 	}
 
@@ -30,8 +29,8 @@ func TestConcatReports_RealData(t *testing.T) {
 	}
 
 	count := strings.Count(got, "---")
-	if count != 4 {
-		t.Errorf("Expected 4 '---' markers, got %d", count)
+	if count != 3 {
+		t.Errorf("Expected 3 '---' markers, got %d", count)
 	}
 
 	secondContent, err := os.ReadFile(paths[1])

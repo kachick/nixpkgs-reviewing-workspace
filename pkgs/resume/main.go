@@ -14,24 +14,16 @@ import (
 )
 
 func assetNameFor(arch, osName string) string {
-	var a, o string
-	switch arch {
-	case "amd64":
-		a = "X64"
-	case "arm64":
-		a = "ARM64"
-	}
-	switch osName {
-	case "linux":
-		o = "Linux"
-	case "darwin":
-		o = "macOS"
-	}
-
-	if a == "" || o == "" {
+	switch arch + "/" + osName {
+	case "amd64/linux":
+		return "X64-Linux"
+	case "arm64/linux":
+		return "ARM64-Linux"
+	case "arm64/darwin":
+		return "ARM64-macOS"
+	default:
 		return ""
 	}
-	return a + "-" + o
 }
 
 func getCurrentAssetName() string {

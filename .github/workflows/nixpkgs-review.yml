@@ -2,7 +2,7 @@ name: 🛠️👀
 # https://stackoverflow.com/questions/71155641/github-actions-how-to-view-inputs-for-workflow-dispatch
 # https://docs.github.com/ja/actions/reference/evaluate-expressions-in-workflows-and-actions#format
 run-name: |
-  ${{ inputs.pr-number && format('NixOS/nixpkgs#{0}', inputs.pr-number) || format('nixpkgs-review: {0}', inputs.args) }}
+  ${{ inputs.pr-number && (inputs.args && format('NixOS/nixpkgs#{0} ({1})', inputs.pr-number, inputs.args) || format('NixOS/nixpkgs#{0}', inputs.pr-number)) || format('nixpkgs-review: {0}', inputs.args) }}
 # run-name: '[Experimental]' # Enable only when developing
 on:
   # pull_request: # Enable only when developing
@@ -42,15 +42,16 @@ on:
         type: boolean
         default: true
       args:
-        # Use this option if your requirement is not simple. Might be needed for mass-rebuilds.
-
-        # For example:
-        # ```
-        # pr 380842 -p crystalline -p ameba -p ameba-ls -p mint --package-regex 'crystal_.*' --print-result
-        # ```
-
+        # With `pr-number`, appends extra options to `nixpkgs-review pr <pr-number> --print-result` (and `--tests` if enabled).
+        # Without `pr-number`, passes full arguments directly to `nixpkgs-review`.
+        #
+        # Common options:
+        #   -p pkg1 -p pkg2               Build only listed packages (skips eval)
+        #   --package-regex '^crystal_'   Filter evaluated packages by regex
+        #   -P heavy-pkg                  Skip specific packages
+        #
         # See https://github.com/Mic92/nixpkgs-review/blob/d46f823c058c445e8b50ca93b32c495b3dda1b25/README.md?plain=1#L312-L347 for detail
-        description: 'Customized arguments. Ignore `pr-number`'
+        description: 'Extra args (e.g. -p foo -p bar, --package-regex ^foo, -P skip); full args if pr-number is empty'
         required: false
         type: string
         default: ''
@@ -73,10 +74,17 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
       - name: Validate options
-        if: ${{ inputs.args != '' && inputs.pr-number != '' }}
+        if: ${{ inputs.args == '' && inputs.pr-number == '' }}
         run: |
-          echo '❌ Error: Specify either "PR number" or "Customized arguments", not both.'
+          echo '❌ Error: Specify at least "PR number" or "args".'
           exit 2
+
+      - name: Validate args syntax
+        if: ${{ inputs.args != '' }}
+        env:
+          REVIEW_ARGS: '${{ inputs.args }}'
+        run: |
+          ruby -rshellwords -e 'Shellwords.split(ENV.fetch("REVIEW_ARGS"))'
 
       - name: Validate PR number
         if: ${{ inputs.pr-number != '' }}
@@ -212,30 +220,28 @@ jobs:
           mkdir -p "${CACHE_DIR}/nixpkgs-review"
           nixpkgs-review --version | tee "${CACHE_DIR}/nixpkgs-review/nixpkgs-review-version.txt"
 
-      - name: Run binary-cached nixpkgs-review for PR
-        if: ${{ inputs.pr-number != '' }}
+      - name: Run binary-cached nixpkgs-review
         env:
           # https://github.com/Mic92/nixpkgs-review/blob/055465e55d131ffb1e1617f46d3bade0b87bbe69/README.md?plain=1#L239-L260
           GITHUB_TOKEN: '${{ github.token }}'
           PR_NUMBER: '${{ inputs.pr-number }}'
           RUN_TESTS: '${{ inputs.run-tests }}'
-        run: | # shell
-          #
-          args=()
-          if [ "$RUN_TESTS" = "true" ]; then
-            args+=('--tests')
-          fi
-          nixpkgs-review pr "$PR_NUMBER" --print-result "${args[@]}"
-
-      - name: Run binary-cached nixpkgs-review for custom args
-        if: ${{ inputs.args != '' }}
-        env:
-          # https://github.com/Mic92/nixpkgs-review/blob/055465e55d131ffb1e1617f46d3bade0b87bbe69/README.md?plain=1#L239-L260
-          GITHUB_TOKEN: '${{ github.token }}'
           REVIEW_ARGS: '${{ inputs.args }}'
         run: | # shell
           #
-          nixpkgs-review $REVIEW_ARGS
+          # Use Shellwords.split instead of unquoted bash expansion so quoted
+          # patterns (e.g. --package-regex 'crystal_.*') work without passing literal quotes.
+          ruby -rshellwords -e '
+            args = []
+            unless ENV["PR_NUMBER"].to_s.empty?
+              args.push("pr", ENV["PR_NUMBER"], "--print-result")
+              args.push("--tests") if ENV["RUN_TESTS"] == "true"
+            end
+            unless ENV["REVIEW_ARGS"].to_s.empty?
+              args.concat(Shellwords.split(ENV["REVIEW_ARGS"]))
+            end
+            exec("nixpkgs-review", *args)
+          '
 
       - name: Logging disk space
         run: df -h

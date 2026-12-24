@@ -122,11 +122,9 @@ jobs:
           if [ "$ENABLE_AARCH64_DARWIN" = "true" ]; then
             matrix+=('{"name":"aarch64-darwin (sandbox=true)","runner":"macos-26","sandbox":true,"asset_name":"ARM64-macOS-sandbox-true"}')
           fi
-          if [ "$ENABLE_AARCH64_DARWIN_RELAXED" = "true" ]; then
-            matrix+=('{"name":"aarch64-darwin (sandbox=false)","runner":"macos-26","sandbox":false,"asset_name":"ARM64-macOS-sandbox-false"}')
-          fi
 
-          if [ ${#matrix[@]} -eq 0 ]; then
+          # aarch64-darwin-relaxed runs in its own job after sandbox=true starts running.
+          if [ ${#matrix[@]} -eq 0 ] && [ "$ENABLE_AARCH64_DARWIN_RELAXED" != "true" ]; then
             echo "❌ Error: At least one target must be selected." >&2
             exit 1
           fi
@@ -135,275 +133,98 @@ jobs:
           echo "matrix=$json" >> "$GITHUB_OUTPUT"
 
   review:
-    name: review (${{ matrix.name }})
+    name: review
     needs: [setup]
+    if: ${{ needs.setup.outputs.matrix != '[]' }}
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJson(needs.setup.outputs.matrix) }}
-    continue-on-error: true # Simply avoiding the state for #91
-    runs-on: ${{ matrix.runner }}
-    # timeout-minutes: 180 # Any limitations might not fit for this repository. So temporary disabling
+    uses: $/.github/workflows/review-job.yml
+    with:
+      name: ${{ matrix.name }}
+      runner: ${{ matrix.runner }}
+      sandbox: ${{ matrix.sandbox }}
+      asset-name: ${{ matrix.asset_name }}
+      pr-number: ${{ inputs.pr-number }}
+      free-up-diskspace: ${{ inputs.free-up-diskspace }}
+      run-tests: ${{ inputs.run-tests }}
+      push-cache: ${{ inputs.push-cache }}
+      args: ${{ inputs.args }}
+    secrets:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+  wait-darwin-relaxed:
+    name: wait-darwin-relaxed
+    needs: [setup]
+    # Delay queuing sandbox=false until sandbox=true gets a macOS runner so both
+    # do not compete in the queue and cause GitHub to cancel sandbox=true.
+    if: ${{ inputs.aarch64-darwin && inputs.aarch64-darwin-relaxed }}
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read # Poll the current run's jobs API to check sandbox=true status
+    timeout-minutes: 360
     steps:
-      - name: Make sure dependent environments
-        id: get-meta
-        run: | # shell
-          #
-          # https://github.com/Mic92/nixpkgs-review/blob/055465e55d131ffb1e1617f46d3bade0b87bbe69/nixpkgs_review/builddir.py#L24-L36
-          echo "cache_dir=${XDG_CACHE_HOME:-${HOME}/.cache}" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Checkout this repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: '.repo-to-get-flake-lock'
-          persist-credentials: false
-
-      - name: Move this repository to a temporary directory to avoid overlap with nixpkgs
-        run: |
-          target_path="${RUNNER_TEMP}/${GITHUB_REPOSITORY}"
-          mkdir -p "$(dirname "$target_path")"
-          mv .repo-to-get-flake-lock "$target_path"
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: 'NixOS/nixpkgs'
-          persist-credentials: false
-
-      - name: Make sure the shallow clone or not
-        # Often needed for debugging purpose. See GH-26 https://github.com/Mic92/nixpkgs-review/pull/426/files#diff-068fea7dedadb885b7dcccc0fe1bc843caa6f1da0c6622ee7a7d56e99c31475aR598-R606
-        run: git rev-parse --is-shallow-repository
-
-      - uses: NixOS/nix-installer-action@62c1943b776c509394b550f3f983adc14e9212d6 # v1.0.0
-        with:
-          # Do not add extra-substituters with Cachix here.
-          # If Cachix is configured as a substituter, nixpkgs-review will
-          # substitute prebuilt packages from cache instead of building them,
-          # omitting compiler and test logs needed for review.
-          extra-conf: |
-            sandbox = ${{ matrix.sandbox }}
-      - name: Outputs nix version and the config
-        run: |
-          nix --version
-          nix config show
-
-      - name: Ensure sandbox mode
+      - name: Wait until aarch64-darwin (sandbox=true) leaves queue
         env:
-          EXPECTED_SANDBOX: ${{ matrix.sandbox }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
         run: |
-          set -x
-          [[ "$(nix config show sandbox)" == "$EXPECTED_SANDBOX" ]]
+          set -euo pipefail
+          poll_interval=30
+          max_consecutive_errors=5
+          consecutive_errors=0
 
-      - name: Logging disk space
-        run: df -h
-
-        # NOTE: These free-up steps removed 14 Gib in 50sec on Linux
-        # On the otherhand, additional apt purge step removed 6 Gib in 100s, so I don't want to use the additional steps for now
-      - name: Free up disk space
-        if: ${{ inputs.free-up-diskspace }}
-        run: |
-          sudo rm -rf '/opt/ghc'
-          sudo rm -rf '/usr/share/dotnet'
-          sudo rm -rf '$AGENT_TOOLSDIRECTORY'
-          sudo rm -rf '/usr/local/share/boost'
-          df -h
-
-      - name: Free up disk space on Linux
-        if: ${{ inputs.free-up-diskspace && runner.os == 'Linux' }}
-        run: |
-          docker images
-          docker image prune --all --force
-          sudo rm -rf '/usr/local/lib/android'
-          df -h
-
-      - name: Install dependencies
-        run: nix profile add --inputs-from "${RUNNER_TEMP}/${GITHUB_REPOSITORY}" nixpkgs#nixpkgs-review nixpkgs#nix-eval-jobs nixpkgs#betterleaks nixpkgs#cachix
-
-      - name: Record nixpkgs-review version
-        env:
-          CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
-        run: |
-          mkdir -p "${CACHE_DIR}/nixpkgs-review"
-          nixpkgs-review --version | tee "${CACHE_DIR}/nixpkgs-review/nixpkgs-review-version.txt"
-
-      - name: Run binary-cached nixpkgs-review
-        env:
-          # https://github.com/Mic92/nixpkgs-review/blob/055465e55d131ffb1e1617f46d3bade0b87bbe69/README.md?plain=1#L239-L260
-          GITHUB_TOKEN: '${{ github.token }}'
-          PR_NUMBER: '${{ inputs.pr-number }}'
-          RUN_TESTS: '${{ inputs.run-tests }}'
-          REVIEW_ARGS: '${{ inputs.args }}'
-        run: | # shell
-          #
-          # Use Shellwords.split instead of unquoted bash expansion so quoted
-          # patterns (e.g. --package-regex 'crystal_.*') work without passing literal quotes.
-          ruby -rshellwords -e '
-            args = []
-            unless ENV["PR_NUMBER"].to_s.empty?
-              args.push("pr", ENV["PR_NUMBER"], "--print-result")
-              args.push("--tests") if ENV["RUN_TESTS"] == "true"
-            end
-            unless ENV["REVIEW_ARGS"].to_s.empty?
-              args.concat(Shellwords.split(ENV["REVIEW_ARGS"]))
-            end
-            exec("nixpkgs-review", *args)
-          '
-
-      - name: Logging disk space
-        run: df -h
-
-      - name: Annotate Darwin sandbox setting in report
-        if: ${{ runner.os == 'macOS' }}
-        env:
-          CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
-          MATRIX_SANDBOX: ${{ matrix.sandbox }}
-        run: |
-          find "${CACHE_DIR}/nixpkgs-review" -type f -name "report.md" -exec ruby -i -pe 'gsub(/^### `aarch64-darwin`/, "### `aarch64-darwin` (sandbox=" + ENV.fetch("MATRIX_SANDBOX") + ")")' {} +
-
-      - name: Scan review directory for secret leaks
-        env:
-          CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
-        run: |
-          betterleaks dir "${CACHE_DIR}/nixpkgs-review" --no-banner --redact=100
-
-      - name: Push and pin packages to Cachix
-        if: ${{ inputs.push-cache && matrix.name == 'x86_64-linux' }}
-        env:
-          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
-          CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
-          PR_NUMBER: '${{ inputs.pr-number }}'
-          REVIEW_ARGS: '${{ inputs.args }}'
-        run: | # shell
-          #
-          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
-            echo "CACHIX_AUTH_TOKEN is not set; skipping Cachix push"
-            exit 0
-          fi
-
-          results_dir="$(find "${CACHE_DIR}/nixpkgs-review" -type d -name "results" | head -n 1)"
-          if [ -z "$results_dir" ] || [ ! -d "$results_dir" ]; then
-            echo "No results directory found; skipping Cachix push"
-            exit 0
-          fi
-
-          # Filter out downstream rebuilds: keep only root targets that do not depend on other results
-          filtered_items=$(ruby -e '
-            require "set"
-            results_dir = ARGV[0]
-            items = Dir.glob("#{results_dir}/*").select { |f| File.exist?(f) }
-            exit 0 if items.empty?
-
-            targets = items.to_h { |item| [item, File.realpath(item)] }
-            unique_targets = targets.values.uniq
-
-            if unique_targets.size > 1
-              requisites_map = unique_targets.to_h do |target|
-                [target, Set.new(`nix-store -q --requisites #{target}`.split)]
-              end
-
-              root_targets = unique_targets.select do |target|
-                others = unique_targets - [target]
-                (requisites_map[target] & others).empty?
-              end
-
-              unique_targets = root_targets unless root_targets.empty?
-            end
-
-            items.each do |item|
-              target = targets[item]
-              if unique_targets.include?(target)
-                puts "#{File.basename(item)}\t#{target}"
-              end
-            end
-          ' "$results_dir")
-
-          entries=()
-          store_paths=()
-          while IFS=$'\t' read -r name target; do
-            [ -n "$name" ] && [ -n "$target" ] || continue
-            entries+=("{ name = \"$name\"; path = builtins.storePath \"$target\"; }")
-            store_paths+=("$target")
-          done <<< "$filtered_items"
-
-          if [ ${#store_paths[@]} -eq 0 ]; then
-            echo "No built packages found in $results_dir; skipping Cachix push"
-            exit 0
-          fi
-
-          unique_store_paths=()
-          while IFS= read -r p; do
-            [ -n "$p" ] && unique_store_paths+=("$p")
-          done < <(printf '%s\n' "${store_paths[@]}" | sort -u)
-
-          # Check size limit: skip if total NAR size exceeds 2GiB (2 * 1024 * 1024 * 1024 bytes)
-          max_bytes=$((2 * 1024 * 1024 * 1024))
-          total_bytes=$(nix path-info --size "${unique_store_paths[@]}" | awk '{sum += $2} END {print sum}')
-
-          if [ -n "$total_bytes" ] && [ "$total_bytes" -gt "$max_bytes" ]; then
-            echo "::warning::Skipping Cachix push: total package size (${total_bytes} bytes) exceeds 2GiB limit"
-            exit 0
-          fi
-
-          if [ -n "$PR_NUMBER" ]; then
-            pin_name="review-nixpkgs-${PR_NUMBER}"
-          elif [ -n "$REVIEW_ARGS" ]; then
-            if command -v sha256sum > /dev/null 2>&1; then
-              args_hash=$(echo -n "$REVIEW_ARGS" | sha256sum | cut -c1-12)
-            else
-              args_hash=$(echo -n "$REVIEW_ARGS" | shasum -a 256 | cut -c1-12)
-            fi
-            pin_name="review-nixpkgs-${args_hash}"
-          else
-            echo "::warning::Neither PR_NUMBER nor REVIEW_ARGS is provided. Skipping Cachix pin."
-            exit 0
-          fi
-
-          nix_expr="let pkgs = import <nixpkgs> {}; in pkgs.linkFarm \"${pin_name}\" [ $(printf '%s ' "${entries[@]}") ]"
-          link_farm_path=$(nix build --impure --no-link --print-out-paths --expr "$nix_expr")
-
-          cachix push kachick "$link_farm_path" "${unique_store_paths[@]}"
-          cachix pin kachick "$pin_name" "$link_farm_path" --keep-days 21
-
-      # Disallowed characters by actions/upload-artifact: ", :, <, >, |, *, ?, \r, \n, \
-      # Resolves issue #144 where man files like `TakTuk::Pilot.3.gz` break upload-artifact
-      - name: Sanitize cache files for upload-artifact
-        env:
-          CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
-        run: |
-          target_dir="${CACHE_DIR}/nixpkgs-review"
-          if [ -d "$target_dir" ]; then
-            # 1. Archive symlinks pointing to directories containing disallowed characters
-            find "$target_dir" -type l | while IFS= read -r symlink; do
-              if [ -d "$symlink" ]; then
-                if [ -n "$(find -L "$symlink" -name '*[:"*?<>|]*' | head -n 1)" ]; then
-                  echo "Archiving problematic symlink: $symlink"
-                  tar -czf "${symlink}.tar.gz" -C "$symlink" .
-                  rm "$symlink"
-                fi
+          while true; do
+            if ! jobs_json="$(gh api -X GET "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate --slurp)"; then
+              consecutive_errors=$((consecutive_errors + 1))
+              echo "Failed to fetch jobs (${consecutive_errors}/${max_consecutive_errors})" >&2
+              if [ "$consecutive_errors" -ge "$max_consecutive_errors" ]; then
+                exit 1
               fi
-            done
+              sleep "$poll_interval"
+              continue
+            fi
 
-            # 2. Sanitize any regular files or directories directly containing disallowed characters
-            find "$target_dir" -depth -name '*[:"*?<>|]*' | while IFS= read -r entry; do
-              dir=$(dirname "$entry")
-              base=$(basename "$entry")
-              sanitized=$(printf '%s' "$base" | tr '":*?<>|\r\n' '_')
-              echo "Renaming $entry to $dir/$sanitized"
-              mv "$entry" "$dir/$sanitized"
-            done
-          fi
+            consecutive_errors=0
+            status="$(printf '%s\n' "$jobs_json" | jq -r '
+              [.[].jobs[] | select((.name | startswith("review")) and (.name | contains("aarch64-darwin (sandbox=true)")))]
+              | first
+              | .status // "missing"
+            ')"
+            echo "aarch64-darwin (sandbox=true) status: ${status}"
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: 'nixpkgs-review-files-pr-${{ inputs.pr-number }}-${{ matrix.asset_name }}'
-          path: '${{ steps.get-meta.outputs.cache_dir }}/nixpkgs-review/'
-          if-no-files-found: 'error'
-          # This is a broken change in their minor version updates. See https://github.com/actions/upload-artifact/commit/cb6558bb10fe4afe4054d0be4b3136e673eb5e7f and https://github.com/actions/upload-artifact/pull/598
-          include-hidden-files: 'true' # Required for `bin/.bin-wrapped`
+            case "$status" in
+              in_progress | completed)
+                echo "Proceeding to queue aarch64-darwin (sandbox=false)."
+                exit 0
+                ;;
+              *)
+                sleep "$poll_interval"
+                ;;
+            esac
+          done
+
+  review-darwin-relaxed:
+    name: review
+    needs: [setup, wait-darwin-relaxed]
+    if: ${{ !cancelled() && inputs.aarch64-darwin-relaxed && needs.setup.result == 'success' && (needs.wait-darwin-relaxed.result == 'success' || needs.wait-darwin-relaxed.result == 'skipped') }}
+    uses: $/.github/workflows/review-job.yml
+    with:
+      name: aarch64-darwin (sandbox=false)
+      runner: macos-26
+      sandbox: false
+      asset-name: ARM64-macOS-sandbox-false
+      pr-number: ${{ inputs.pr-number }}
+      free-up-diskspace: ${{ inputs.free-up-diskspace }}
+      run-tests: ${{ inputs.run-tests }}
+      push-cache: false
+      args: ${{ inputs.args }}
 
   report:
     name: report
-    needs: [review]
+    needs: [review, review-darwin-relaxed]
     # Run even when GitHub cancels a review job, such as when no macOS runner is acquired.
     # Avoid always() to skip reports for runs cancelled by users or by concurrency.
     if: ${{ !cancelled() }}

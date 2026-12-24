@@ -60,8 +60,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.pr-number }}-${{ inputs.args }}
-  cancel-in-progress: true
+  # Intentionally use run_id so every run gets its own group and never cancels
+  # or waits on another run (e.g. running Linux and Darwin separately for the same PR).
+  # Only users with write access can start workflow_dispatch, and each run has its
+  # own runner, artifacts, and report. Cachix push is safe to run in parallel.
+  # Keep this block to pass `zizmor --pedantic` (concurrency-limits).
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 # env:
 #   pr-number: '42' # Enable only when developing

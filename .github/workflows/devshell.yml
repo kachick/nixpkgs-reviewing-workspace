@@ -34,11 +34,7 @@ jobs:
           persist-credentials: false
       - uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
         with:
-          # access-tokens: Prevent GitHub API rate limiting during `nix run github:`
           extra-conf: |
-            sandbox = true
-            accept-flake-config = true
-            access-tokens = github.com=${{ github.token }}
             extra-substituters = https://kachick.cachix.org
             extra-trusted-public-keys = kachick.cachix.org-1:7giZGKW03gPFkbde09JNpDKCbDGGwBuU/Z11W/jUtEQ=
       - name: Ensure sandbox mode

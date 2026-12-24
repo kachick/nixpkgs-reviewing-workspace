@@ -3,4 +3,5 @@ go 1.27.4
 use (
 	./pkgs/resume
 	./pkgs/wait-job
+	./pkgs/watch-report
 )

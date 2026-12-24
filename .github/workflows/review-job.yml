@@ -168,6 +168,12 @@ jobs:
         run: |
           betterleaks dir "${CACHE_DIR}/nixpkgs-review" --no-banner --redact=100
 
+      - name: Write report to step summary
+        env:
+          CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
+        run: |
+          find "${CACHE_DIR}/nixpkgs-review" -type f -name "report.md" -exec sh -c 'cat "$1" >> "$GITHUB_STEP_SUMMARY"' _ {} +
+
       - name: Push and pin packages to Cachix
         if: ${{ inputs.push-cache && inputs.name == 'x86_64-linux' }}
         env:

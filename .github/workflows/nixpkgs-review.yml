@@ -205,10 +205,52 @@ jobs:
 
   report:
     name: report
-    needs: [review, review-darwin-relaxed]
-    # Run even when GitHub cancels a review job, such as when no macOS runner is acquired.
-    # Avoid always() to skip reports for runs cancelled by users or by concurrency.
-    if: ${{ !cancelled() }}
-    uses: $/.github/workflows/report.yml
-    with:
-      run_id: '${{ github.run_id }}'
+    needs: [setup]
+    # Run in parallel with review jobs so a single issue collects reports as each job finishes.
+    # Permissions stay isolated here instead of expanding review jobs.
+    if: ${{ !cancelled() && needs.setup.result == 'success' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read # Poll jobs and download artifacts from this run
+      issues: write # Create, update, and close the live report issue
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: NixOS/nix-installer-action@62c1943b776c509394b550f3f983adc14e9212d6 # v1.0.0
+        with:
+          # access-tokens: Prevent GitHub API rate limiting during `nix run github:`
+          extra-conf: |
+            sandbox = true
+            accept-flake-config = true
+            access-tokens = github.com=${{ github.token }}
+            extra-substituters = https://kachick.cachix.org
+            extra-trusted-public-keys = kachick.cachix.org-1:7giZGKW03gPFkbde09JNpDKCbDGGwBuU/Z11W/jUtEQ=
+
+      - name: Build resume
+        run: nix build .#resume --out-link "${RUNNER_TEMP}/resume-pkg"
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.work'
+          cache: false
+
+      - name: Watch jobs and update report issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_TITLE: "${{ inputs.pr-number && (inputs.args && format('NixOS/nixpkgs#{0} ({1})', inputs.pr-number, inputs.args) || format('NixOS/nixpkgs#{0}', inputs.pr-number)) || format('nixpkgs-review: {0}', inputs.args) }}"
+          EXPECT_DARWIN_RELAXED: ${{ inputs.aarch64-darwin-relaxed }}
+          RESUME_BIN: '${{ runner.temp }}/resume-pkg/bin/resume'
+        run: |
+          go run ./pkgs/watch-report \
+            -repo "$REPO" \
+            -run-id "$RUN_ID" \
+            -title "$RUN_TITLE" \
+            -expect-darwin-relaxed="$EXPECT_DARWIN_RELAXED" \
+            -resume-bin "$RESUME_BIN"

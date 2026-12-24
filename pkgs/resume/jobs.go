@@ -14,49 +14,63 @@ type runJob struct {
 	URL        string `json:"url"`
 }
 
-// parseIncompleteJobs returns finished jobs that did not succeed.
-// Jobs still running are ignored because the report job itself is running when called inside the workflow.
-// Matching on the "review" job name is avoided to keep this working after the workflow renames jobs.
-func parseIncompleteJobs(data []byte) ([]runJob, error) {
+// isAuxiliaryJob returns true for orchestration/reporting jobs that do not produce review reports.
+func isAuxiliaryJob(name string) bool {
+	return name == "setup" || strings.HasPrefix(name, "wait-") || strings.HasPrefix(name, "report")
+}
+
+// parseIncompleteJobs returns finished jobs that did not succeed, and non-auxiliary jobs still running or queued.
+func parseIncompleteJobs(data []byte) (failed []runJob, pending []runJob, err error) {
 	var run struct {
 		Jobs []runJob `json:"jobs"`
 	}
 	if err := json.Unmarshal(data, &run); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	var incomplete []runJob
 	for _, job := range run.Jobs {
 		if job.Status != "completed" {
+			if !isAuxiliaryJob(job.Name) {
+				pending = append(pending, job)
+			}
 			continue
 		}
 		switch job.Conclusion {
 		case "success", "skipped":
 			continue
 		}
-		incomplete = append(incomplete, job)
+		failed = append(failed, job)
 	}
-	return incomplete, nil
+	return failed, pending, nil
 }
 
-func fetchIncompleteJobs(runID string) ([]runJob, error) {
+func fetchIncompleteJobs(runID string) (failed []runJob, pending []runJob, err error) {
 	out, err := exec.Command("gh", "run", "view", runID, "--json", "jobs").Output()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return parseIncompleteJobs(out)
 }
 
-func appendIncompleteJobs(report string, jobs []runJob) string {
-	if len(jobs) == 0 {
+func appendIncompleteJobs(report string, failed, pending []runJob) string {
+	if len(failed) == 0 && len(pending) == 0 {
 		return report
 	}
 
 	var builder strings.Builder
 	builder.WriteString(strings.TrimRight(report, "\n"))
-	builder.WriteString("\n\nMissing results from these jobs:\n\n")
-	for _, job := range jobs {
-		fmt.Fprintf(&builder, "- [%s](%s): %s\n", job.Name, job.URL, job.Conclusion)
+	builder.WriteByte('\n')
+	if len(failed) > 0 {
+		builder.WriteString("\nMissing results from these jobs:\n\n")
+		for _, job := range failed {
+			fmt.Fprintf(&builder, "- [%s](%s): %s\n", job.Name, job.URL, job.Conclusion)
+		}
+	}
+	if len(pending) > 0 {
+		builder.WriteString("\nStill running or queued:\n\n")
+		for _, job := range pending {
+			fmt.Fprintf(&builder, "- [%s](%s): %s\n", job.Name, job.URL, job.Status)
+		}
 	}
 	return builder.String()
 }

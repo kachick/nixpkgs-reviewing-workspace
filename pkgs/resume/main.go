@@ -93,7 +93,9 @@ func appendFooter(report, runURL, version string) string {
 
 func main() {
 	var allArtifacts bool
+	var noWatch bool
 	flag.BoolVar(&allArtifacts, "all", false, "download all architecture artifacts")
+	flag.BoolVar(&noWatch, "no-watch", false, "skip waiting for the run to complete and report available artifacts")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [flags] <run_id>\n", os.Args[0])
 		flag.PrintDefaults()
@@ -113,7 +115,7 @@ func main() {
 	inRunner := os.Getenv("GITHUB_ACTIONS") == "true"
 	currentAssetName := getCurrentAssetName()
 
-	if !inRunner {
+	if !inRunner && !noWatch {
 		cmd := exec.Command("gh", "run", "watch", runID, "--interval", "10")
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
@@ -194,11 +196,11 @@ func main() {
 	finalReport = appendFooter(finalReport, runURL, reviewVersion)
 
 	// Only warn on errors because the job list is a hint. Failing here would drop the reports already collected.
-	incompleteJobs, err := fetchIncompleteJobs(runID)
+	failedJobs, pendingJobs, err := fetchIncompleteJobs(runID)
 	if err != nil {
 		log.Printf("Warning: failed to list incomplete jobs: %v", err)
 	}
-	finalReport = appendIncompleteJobs(finalReport, incompleteJobs)
+	finalReport = appendIncompleteJobs(finalReport, failedJobs, pendingJobs)
 
 	checker := &BetterleaksChecker{}
 	if err := checker.Check(context.Background(), finalReport); err != nil {

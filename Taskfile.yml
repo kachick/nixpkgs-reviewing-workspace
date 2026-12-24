@@ -17,7 +17,7 @@ tasks:
 
   test:
     cmds:
-      - go test ./pkgs/resume/... ./pkgs/wait-job/...
+      - go test ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...
 
   fmt:
     cmds:
@@ -25,7 +25,7 @@ tasks:
 
   lint:
     cmds:
-      - go vet ./pkgs/resume/... ./pkgs/wait-job/...
+      - go vet ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...
       - dprint check
       - typos . .github
       - zizmor --pedantic .

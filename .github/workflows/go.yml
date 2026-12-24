@@ -40,7 +40,7 @@ jobs:
           cache: true
 
       - name: Vet
-        run: go vet ./pkgs/resume/... ./pkgs/wait-job/...
+        run: go vet ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...
 
   test:
     name: test
@@ -57,4 +57,4 @@ jobs:
           cache: true
 
       - name: Test
-        run: go test -v ./pkgs/resume/... ./pkgs/wait-job/...
+        run: go test -v ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...

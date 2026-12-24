@@ -68,56 +68,55 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          # Why not cache: true: go.mod has no third-party dependencies, so module caching adds overhead with no benefit.
+          cache: false
+
       - name: Generate matrix
         id: set-matrix
         env:
+          PNAMES: ${{ inputs.pnames }}
+          REF: ${{ inputs.ref }}
           ENABLE_X86_64_LINUX: ${{ inputs.x86_64-linux }}
           ENABLE_AARCH64_LINUX: ${{ inputs.aarch64-linux }}
           ENABLE_AARCH64_DARWIN: ${{ inputs.aarch64-darwin }}
           ENABLE_AARCH64_DARWIN_RELAXED: ${{ inputs.aarch64-darwin-relaxed }}
         run: |
-          matrix=()
-          if [ "$ENABLE_X86_64_LINUX" = "true" ]; then
-            matrix+=('{"name":"x86_64-linux","runner":"ubuntu-26.04","sandbox":true,"asset_name":"X64-Linux"}')
-          fi
-          if [ "$ENABLE_AARCH64_LINUX" = "true" ]; then
-            matrix+=('{"name":"aarch64-linux","runner":"ubuntu-26.04-arm","sandbox":true,"asset_name":"ARM64-Linux"}')
-          fi
-          if [ "$ENABLE_AARCH64_DARWIN" = "true" ]; then
-            matrix+=('{"name":"aarch64-darwin (sandbox=true)","runner":"macos-26","sandbox":true,"asset_name":"ARM64-macOS-sandbox-true"}')
-          fi
-          if [ "$ENABLE_AARCH64_DARWIN_RELAXED" = "true" ]; then
-            matrix+=('{"name":"aarch64-darwin (sandbox=false)","runner":"macos-26","sandbox":false,"asset_name":"ARM64-macOS-sandbox-false"}')
-          fi
-
-          if [ ${#matrix[@]} -eq 0 ]; then
-            echo "❌ Error: At least one target must be selected." >&2
-            exit 1
-          fi
-
-          json="[$(IFS=,; echo "${matrix[*]}")]"
-          echo "matrix=$json" >> "$GITHUB_OUTPUT"
+          go run ./pkgs/setup-matrix \
+            -mode build \
+            -pnames "$PNAMES" \
+            -ref "$REF" \
+            -x86_64-linux="$ENABLE_X86_64_LINUX" \
+            -aarch64-linux="$ENABLE_AARCH64_LINUX" \
+            -aarch64-darwin="$ENABLE_AARCH64_DARWIN" \
+            -aarch64-darwin-relaxed="$ENABLE_AARCH64_DARWIN_RELAXED"
 
   build:
-    name: build (${{ matrix.target.name }}, ${{ matrix.pname }})
+    name: build (${{ matrix.name }}, ${{ matrix.pname }})
     needs: [setup]
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJson(needs.setup.outputs.matrix) }}
-        pname: ${{ fromJson(inputs.pnames) }}
-    runs-on: ${{ matrix.target.runner }}
+        include: ${{ fromJson(needs.setup.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
     # timeout-minutes: 180 # Any limitations might not fit for this repository. So temporary disabling
     steps:
       - name: Checkout this repository
-        if: ${{ inputs.push-cache && matrix.target.name == 'x86_64-linux' }}
+        if: ${{ inputs.push-cache && matrix.name == 'x86_64-linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: '.repo-to-get-flake-lock'
           persist-credentials: false
 
       - name: Move this repository to a temporary directory to avoid overlap with nixpkgs
-        if: ${{ inputs.push-cache && matrix.target.name == 'x86_64-linux' }}
+        if: ${{ inputs.push-cache && matrix.name == 'x86_64-linux' }}
         run: |
           target_path="${RUNNER_TEMP}/${GITHUB_REPOSITORY}"
           mkdir -p "$(dirname "$target_path")"
@@ -135,7 +134,7 @@ jobs:
           # Omitting custom substituters ensures builds do not accidentally
           # substitute from personal caches instead of official sources.
           extra-conf: |
-            sandbox = ${{ matrix.target.sandbox }}
+            sandbox = ${{ matrix.sandbox }}
 
       - name: Outputs nix version and the config
         run: |
@@ -144,88 +143,39 @@ jobs:
 
       - name: Ensure sandbox mode
         env:
-          EXPECTED_SANDBOX: ${{ matrix.target.sandbox }}
+          EXPECTED_SANDBOX: ${{ matrix.sandbox }}
         run: |
           set -x
           [[ "$(nix config show sandbox)" == "$EXPECTED_SANDBOX" ]]
 
       - name: Build
+        if: ${{ !inputs.force-rebuild }}
         env:
-          FORCE_REBUILD: ${{ inputs.force-rebuild }}
           PACKAGE_NAME: ${{ matrix.pname }}
-        run: |
-          if [[ "$FORCE_REBUILD" == 'true' ]]; then
-            nix-build --attr "pkgs.$PACKAGE_NAME" --option substitute false
-          else
-            nix-build --attr "pkgs.$PACKAGE_NAME"
-          fi
+        run: nix-build --attr "pkgs.$PACKAGE_NAME"
+
+      - name: Build (force rebuild)
+        if: ${{ inputs.force-rebuild }}
+        env:
+          PACKAGE_NAME: ${{ matrix.pname }}
+        run: nix-build --attr "pkgs.$PACKAGE_NAME" --option substitute false
 
       - name: Push and pin packages to Cachix
-        if: ${{ inputs.push-cache && matrix.target.name == 'x86_64-linux' }}
+        if: ${{ inputs.push-cache && matrix.name == 'x86_64-linux' }}
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
           PACKAGE_NAME: ${{ matrix.pname }}
           REF: ${{ inputs.ref }}
-        run: | # shell
-          #
-          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
-            echo "CACHIX_AUTH_TOKEN is not set; skipping Cachix push"
-            exit 0
-          fi
-
-          entries=()
-          store_paths=()
-          for item in ./result*; do
-            [ -e "$item" ] || continue
-            target="$(readlink -f "$item")"
-            [ -e "$target" ] || continue
-            name="$(basename "$item")"
-            entries+=("{ name = \"$name\"; path = builtins.storePath \"$target\"; }")
-            store_paths+=("$target")
-          done
-
-          if [ ${#store_paths[@]} -eq 0 ]; then
-            echo "No built packages found; skipping Cachix push"
-            exit 0
-          fi
-
-          unique_store_paths=()
-          while IFS= read -r p; do
-            [ -n "$p" ] && unique_store_paths+=("$p")
-          done < <(printf '%s\n' "${store_paths[@]}" | sort -u)
-
-          # Check size limit: skip if total NAR size exceeds 2GiB (2 * 1024 * 1024 * 1024 bytes)
-          max_bytes=$((2 * 1024 * 1024 * 1024))
-          total_bytes=$(nix path-info --size "${unique_store_paths[@]}" | awk '{sum += $2} END {print sum}')
-
-          if [ -n "$total_bytes" ] && [ "$total_bytes" -gt "$max_bytes" ]; then
-            echo "::warning::Skipping Cachix push: total package size (${total_bytes} bytes) exceeds 2GiB limit"
-            exit 0
-          fi
-
-          nix profile add --inputs-from "${RUNNER_TEMP}/${GITHUB_REPOSITORY}" nixpkgs#cachix
-
-          sanitized_ref=$(printf '%s' "$REF" | tr '/\\:*?"<>|\r\n ' '-')
-          pin_name="build-${PACKAGE_NAME}-${sanitized_ref}"
-
-          nix_expr="let pkgs = import ./. {}; in pkgs.linkFarm \"${pin_name}\" [ $(printf '%s ' "${entries[@]}") ]"
-          link_farm_path=$(nix build --impure --no-link --print-out-paths --expr "$nix_expr")
-
-          cachix push kachick "$link_farm_path" "${unique_store_paths[@]}"
-          cachix pin kachick "$pin_name" "$link_farm_path" --keep-days 21
-
-      - name: Sanitize artifact name
-        id: artifact
-        env:
-          RAW_NAME: 'build-${{ matrix.pname }}-${{ inputs.ref }}-${{ matrix.target.asset_name }}'
         run: |
-          sanitized=$(printf '%s' "$RAW_NAME" | tr '/\\:*?"<>|\r\n' '-')
-          echo "name=$sanitized" >> "$GITHUB_OUTPUT"
+          nix run "${RUNNER_TEMP}/${GITHUB_REPOSITORY}#cachixpin" -- build \
+            -flake-dir "${RUNNER_TEMP}/${GITHUB_REPOSITORY}" \
+            -package-name "$PACKAGE_NAME" \
+            -ref "$REF"
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: '${{ steps.artifact.outputs.name }}'
+          name: '${{ matrix.artifact_name }}'
           path: './result*'
           if-no-files-found: 'error'
           # This is a broken change in their minor version updates. See https://github.com/actions/upload-artifact/commit/cb6558bb10fe4afe4054d0be4b3136e673eb5e7f and https://github.com/actions/upload-artifact/pull/598

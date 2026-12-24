@@ -3,18 +3,18 @@ on:
   push:
     branches: [main]
     paths:
+      - 'cmd/**/*.go'
+      - 'internal/**/*.go'
       - 'pkgs/**/*.go'
-      - '**/go.mod'
-      - '**/go.sum'
-      - 'go.work'
+      - 'go.mod'
       - '.github/workflows/go.yml'
   pull_request:
     branches: [main]
     paths:
+      - 'cmd/**/*.go'
+      - 'internal/**/*.go'
       - 'pkgs/**/*.go'
-      - '**/go.mod'
-      - '**/go.sum'
-      - 'go.work'
+      - 'go.mod'
       - '.github/workflows/go.yml'
 
 permissions:
@@ -36,11 +36,15 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: 'go.work'
-          cache: true
+          go-version-file: 'go.mod'
+          # Why not cache: true: go.mod has no third-party dependencies, so module caching adds overhead with no benefit.
+          cache: false
 
       - name: Vet
-        run: go vet ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...
+        run: go vet ./...
+
+      - name: Repo checks
+        run: go run ./cmd/repocheck
 
   test:
     name: test
@@ -53,8 +57,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: 'go.work'
-          cache: true
+          go-version-file: 'go.mod'
+          # Why not cache: true: go.mod has no third-party dependencies, so module caching adds overhead with no benefit.
+          cache: false
 
       - name: Test
-        run: go test -v ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...
+        run: go test -v ./...

@@ -119,7 +119,10 @@ jobs:
           df -h
 
       - name: Install dependencies
-        run: nix profile add --inputs-from "${RUNNER_TEMP}/${GITHUB_REPOSITORY}" nixpkgs#nixpkgs-review nixpkgs#nix-eval-jobs nixpkgs#betterleaks nixpkgs#cachix
+        run: nix profile add --inputs-from "${RUNNER_TEMP}/${GITHUB_REPOSITORY}" nixpkgs#nixpkgs-review nixpkgs#nix-eval-jobs nixpkgs#betterleaks
+
+      - name: Build review-helper
+        run: nix build "${RUNNER_TEMP}/${GITHUB_REPOSITORY}#review-helper" --out-link "${RUNNER_TEMP}/review-helper-pkg"
 
       - name: Record nixpkgs-review version
         env:
@@ -135,21 +138,11 @@ jobs:
           PR_NUMBER: '${{ inputs.pr-number }}'
           RUN_TESTS: '${{ inputs.run-tests }}'
           REVIEW_ARGS: '${{ inputs.args }}'
-        run: | # shell
-          #
-          # Use Shellwords.split instead of unquoted bash expansion so quoted
-          # patterns (e.g. --package-regex 'crystal_.*') work without passing literal quotes.
-          ruby -rshellwords -e '
-            args = []
-            unless ENV["PR_NUMBER"].to_s.empty?
-              args.push("pr", ENV["PR_NUMBER"], "--print-result")
-              args.push("--tests") if ENV["RUN_TESTS"] == "true"
-            end
-            unless ENV["REVIEW_ARGS"].to_s.empty?
-              args.concat(Shellwords.split(ENV["REVIEW_ARGS"]))
-            end
-            exec("nixpkgs-review", *args)
-          '
+        run: |
+          "${RUNNER_TEMP}/review-helper-pkg/bin/review-helper" run \
+            -pr-number "$PR_NUMBER" \
+            -run-tests="$RUN_TESTS" \
+            -args "$REVIEW_ARGS"
 
       - name: Logging disk space
         run: df -h
@@ -160,7 +153,9 @@ jobs:
           CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
           MATRIX_SANDBOX: ${{ inputs.sandbox }}
         run: |
-          find "${CACHE_DIR}/nixpkgs-review" -type f -name "report.md" -exec ruby -i -pe 'gsub(/^### `aarch64-darwin`/, "### `aarch64-darwin` (sandbox=" + ENV.fetch("MATRIX_SANDBOX") + ")")' {} +
+          "${RUNNER_TEMP}/review-helper-pkg/bin/review-helper" annotate-darwin \
+            -cache-dir "$CACHE_DIR" \
+            -sandbox "$MATRIX_SANDBOX"
 
       - name: Scan review directory for secret leaks
         env:
@@ -172,7 +167,8 @@ jobs:
         env:
           CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
         run: |
-          find "${CACHE_DIR}/nixpkgs-review" -type f -name "report.md" -exec sh -c 'cat "$1" >> "$GITHUB_STEP_SUMMARY"' _ {} +
+          "${RUNNER_TEMP}/review-helper-pkg/bin/review-helper" write-summary \
+            -cache-dir "$CACHE_DIR"
 
       - name: Push and pin packages to Cachix
         if: ${{ inputs.push-cache && inputs.name == 'x86_64-linux' }}
@@ -181,96 +177,12 @@ jobs:
           CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
           PR_NUMBER: '${{ inputs.pr-number }}'
           REVIEW_ARGS: '${{ inputs.args }}'
-        run: | # shell
-          #
-          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
-            echo "CACHIX_AUTH_TOKEN is not set; skipping Cachix push"
-            exit 0
-          fi
-
-          results_dir="$(find "${CACHE_DIR}/nixpkgs-review" -type d -name "results" | head -n 1)"
-          if [ -z "$results_dir" ] || [ ! -d "$results_dir" ]; then
-            echo "No results directory found; skipping Cachix push"
-            exit 0
-          fi
-
-          # Filter out downstream rebuilds: keep only root targets that do not depend on other results
-          filtered_items=$(ruby -e '
-            require "set"
-            results_dir = ARGV[0]
-            items = Dir.glob("#{results_dir}/*").select { |f| File.exist?(f) }
-            exit 0 if items.empty?
-
-            targets = items.to_h { |item| [item, File.realpath(item)] }
-            unique_targets = targets.values.uniq
-
-            if unique_targets.size > 1
-              requisites_map = unique_targets.to_h do |target|
-                [target, Set.new(`nix-store -q --requisites #{target}`.split)]
-              end
-
-              root_targets = unique_targets.select do |target|
-                others = unique_targets - [target]
-                (requisites_map[target] & others).empty?
-              end
-
-              unique_targets = root_targets unless root_targets.empty?
-            end
-
-            items.each do |item|
-              target = targets[item]
-              if unique_targets.include?(target)
-                puts "#{File.basename(item)}\t#{target}"
-              end
-            end
-          ' "$results_dir")
-
-          entries=()
-          store_paths=()
-          while IFS=$'\t' read -r name target; do
-            [ -n "$name" ] && [ -n "$target" ] || continue
-            entries+=("{ name = \"$name\"; path = builtins.storePath \"$target\"; }")
-            store_paths+=("$target")
-          done <<< "$filtered_items"
-
-          if [ ${#store_paths[@]} -eq 0 ]; then
-            echo "No built packages found in $results_dir; skipping Cachix push"
-            exit 0
-          fi
-
-          unique_store_paths=()
-          while IFS= read -r p; do
-            [ -n "$p" ] && unique_store_paths+=("$p")
-          done < <(printf '%s\n' "${store_paths[@]}" | sort -u)
-
-          # Check size limit: skip if total NAR size exceeds 2GiB (2 * 1024 * 1024 * 1024 bytes)
-          max_bytes=$((2 * 1024 * 1024 * 1024))
-          total_bytes=$(nix path-info --size "${unique_store_paths[@]}" | awk '{sum += $2} END {print sum}')
-
-          if [ -n "$total_bytes" ] && [ "$total_bytes" -gt "$max_bytes" ]; then
-            echo "::warning::Skipping Cachix push: total package size (${total_bytes} bytes) exceeds 2GiB limit"
-            exit 0
-          fi
-
-          if [ -n "$PR_NUMBER" ]; then
-            pin_name="review-nixpkgs-${PR_NUMBER}"
-          elif [ -n "$REVIEW_ARGS" ]; then
-            if command -v sha256sum > /dev/null 2>&1; then
-              args_hash=$(echo -n "$REVIEW_ARGS" | sha256sum | cut -c1-12)
-            else
-              args_hash=$(echo -n "$REVIEW_ARGS" | shasum -a 256 | cut -c1-12)
-            fi
-            pin_name="review-nixpkgs-${args_hash}"
-          else
-            echo "::warning::Neither PR_NUMBER nor REVIEW_ARGS is provided. Skipping Cachix pin."
-            exit 0
-          fi
-
-          nix_expr="let pkgs = import <nixpkgs> {}; in pkgs.linkFarm \"${pin_name}\" [ $(printf '%s ' "${entries[@]}") ]"
-          link_farm_path=$(nix build --impure --no-link --print-out-paths --expr "$nix_expr")
-
-          cachix push kachick "$link_farm_path" "${unique_store_paths[@]}"
-          cachix pin kachick "$pin_name" "$link_farm_path" --keep-days 21
+        run: |
+          nix run "${RUNNER_TEMP}/${GITHUB_REPOSITORY}#cachixpin" -- review \
+            -cache-dir "$CACHE_DIR" \
+            -flake-dir "${RUNNER_TEMP}/${GITHUB_REPOSITORY}" \
+            -pr-number "$PR_NUMBER" \
+            -args "$REVIEW_ARGS"
 
       # Disallowed characters by actions/upload-artifact: ", :, <, >, |, *, ?, \r, \n, \
       # Resolves issue #144 where man files like `TakTuk::Pilot.3.gz` break upload-artifact
@@ -278,28 +190,8 @@ jobs:
         env:
           CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
         run: |
-          target_dir="${CACHE_DIR}/nixpkgs-review"
-          if [ -d "$target_dir" ]; then
-            # 1. Archive symlinks pointing to directories containing disallowed characters
-            find "$target_dir" -type l | while IFS= read -r symlink; do
-              if [ -d "$symlink" ]; then
-                if [ -n "$(find -L "$symlink" -name '*[:"*?<>|]*' | head -n 1)" ]; then
-                  echo "Archiving problematic symlink: $symlink"
-                  tar -czf "${symlink}.tar.gz" -C "$symlink" .
-                  rm "$symlink"
-                fi
-              fi
-            done
-
-            # 2. Sanitize any regular files or directories directly containing disallowed characters
-            find "$target_dir" -depth -name '*[:"*?<>|]*' | while IFS= read -r entry; do
-              dir=$(dirname "$entry")
-              base=$(basename "$entry")
-              sanitized=$(printf '%s' "$base" | tr '":*?<>|\r\n' '_')
-              echo "Renaming $entry to $dir/$sanitized"
-              mv "$entry" "$dir/$sanitized"
-            done
-          fi
+          "${RUNNER_TEMP}/review-helper-pkg/bin/review-helper" sanitize-cache \
+            -cache-dir "$CACHE_DIR"
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

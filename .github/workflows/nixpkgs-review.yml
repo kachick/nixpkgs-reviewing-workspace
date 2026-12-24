@@ -78,59 +78,35 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
-      - name: Validate options
-        if: ${{ inputs.args == '' && inputs.pr-number == '' }}
-        run: |
-          echo '❌ Error: Specify at least "PR number" or "args".'
-          exit 2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Validate args syntax
-        if: ${{ inputs.args != '' }}
-        env:
-          REVIEW_ARGS: '${{ inputs.args }}'
-        run: |
-          ruby -rshellwords -e 'Shellwords.split(ENV.fetch("REVIEW_ARGS"))'
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          # Why not cache: true: go.mod has no third-party dependencies, so module caching adds overhead with no benefit.
+          cache: false
 
-      - name: Validate PR number
-        if: ${{ inputs.pr-number != '' }}
-        env:
-          INPUT_PR_NUMBER: '${{ inputs.pr-number }}'
-        run: |
-          # Check if the input is a positive integer (greater than 0)
-          if ! [[ "$INPUT_PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-            echo "❌ Error: The input \"$INPUT_PR_NUMBER\" is not a valid positive integer (e.g., 1, 42)."
-            exit 1
-          fi
-
-          echo "✅ Input \"$INPUT_PR_NUMBER\" is a valid positive integer."
-
-      - name: Generate matrix
+      - name: Validate inputs and generate matrix
         id: set-matrix
         env:
+          INPUT_PR_NUMBER: '${{ inputs.pr-number }}'
+          REVIEW_ARGS: '${{ inputs.args }}'
           ENABLE_X86_64_LINUX: ${{ inputs.x86_64-linux }}
           ENABLE_AARCH64_LINUX: ${{ inputs.aarch64-linux }}
           ENABLE_AARCH64_DARWIN: ${{ inputs.aarch64-darwin }}
           ENABLE_AARCH64_DARWIN_RELAXED: ${{ inputs.aarch64-darwin-relaxed }}
         run: |
-          matrix=()
-          if [ "$ENABLE_X86_64_LINUX" = "true" ]; then
-            matrix+=('{"name":"x86_64-linux","runner":"ubuntu-26.04","sandbox":true,"asset_name":"X64-Linux"}')
-          fi
-          if [ "$ENABLE_AARCH64_LINUX" = "true" ]; then
-            matrix+=('{"name":"aarch64-linux","runner":"ubuntu-26.04-arm","sandbox":true,"asset_name":"ARM64-Linux"}')
-          fi
-          if [ "$ENABLE_AARCH64_DARWIN" = "true" ]; then
-            matrix+=('{"name":"aarch64-darwin (sandbox=true)","runner":"macos-26","sandbox":true,"asset_name":"ARM64-macOS-sandbox-true"}')
-          fi
-
-          # aarch64-darwin-relaxed runs in its own job after sandbox=true starts running.
-          if [ ${#matrix[@]} -eq 0 ] && [ "$ENABLE_AARCH64_DARWIN_RELAXED" != "true" ]; then
-            echo "❌ Error: At least one target must be selected." >&2
-            exit 1
-          fi
-
-          json="[$(IFS=,; echo "${matrix[*]}")]"
-          echo "matrix=$json" >> "$GITHUB_OUTPUT"
+          go run ./pkgs/setup-matrix \
+            -mode review \
+            -pr-number "$INPUT_PR_NUMBER" \
+            -args "$REVIEW_ARGS" \
+            -x86_64-linux="$ENABLE_X86_64_LINUX" \
+            -aarch64-linux="$ENABLE_AARCH64_LINUX" \
+            -aarch64-darwin="$ENABLE_AARCH64_DARWIN" \
+            -aarch64-darwin-relaxed="$ENABLE_AARCH64_DARWIN_RELAXED"
 
   review:
     name: review
@@ -172,7 +148,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: 'go.work'
+          go-version-file: 'go.mod'
+          # Why not cache: true: go.mod has no third-party dependencies, so module caching adds overhead with no benefit.
           cache: false
 
       - name: Wait until aarch64-darwin (sandbox=true) leaves queue
@@ -232,12 +209,6 @@ jobs:
       - name: Build resume
         run: nix build .#resume --out-link "${RUNNER_TEMP}/resume-pkg"
 
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: 'go.work'
-          cache: false
-
       - name: Watch jobs and update report issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -248,7 +219,7 @@ jobs:
           EXPECT_DARWIN_RELAXED: ${{ inputs.aarch64-darwin-relaxed }}
           RESUME_BIN: '${{ runner.temp }}/resume-pkg/bin/resume'
         run: |
-          go run ./pkgs/watch-report \
+          nix run .#watch-report -- \
             -repo "$REPO" \
             -run-id "$RUN_ID" \
             -title "$RUN_TITLE" \

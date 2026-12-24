@@ -1,18 +1,29 @@
 {
   buildGo127Module,
-  makeWrapper,
+  makeBinaryWrapper,
   lib,
   gh,
 }:
 buildGo127Module {
   pname = "wait-job";
   version = "0.1.0";
-  src = ./.;
+
+  __structuredAttrs = true;
+
+  src = lib.fileset.toSource {
+    root = ../../.;
+    fileset = lib.fileset.unions [
+      ../../go.mod
+      ./.
+    ];
+  };
 
   vendorHash = null;
 
+  subPackages = [ "pkgs/wait-job" ];
+
   nativeBuildInputs = [
-    makeWrapper
+    makeBinaryWrapper
   ];
 
   postInstall = ''
@@ -23,6 +34,8 @@ buildGo127Module {
         ]
       }
   '';
+
+  env.CGO_ENABLED = "0";
 
   meta = {
     description = "Wait until a GitHub Actions job starts or completes";

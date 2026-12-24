@@ -16,7 +16,7 @@ jobs:
     with:
       app-id: ${{ vars.SAMU_APP_ID }}
       fail-on-go-sum-change: true
-      post-commit-lock-file: nix develop --command nix run "${WORKFLOWS_FLAKE_REF}#sync-go-version" -- . pkgs/resume pkgs/wait-job
+      post-commit-lock-file: nix develop --command nix run "${WORKFLOWS_FLAKE_REF}#sync-go-version" -- .
       post-commit-lock-file-title: 'Sync Go version with flake.lock'
     secrets:
       APP_PRIVATE_KEY: ${{ secrets.SAMU_APP_PRIVATE_KEY }}

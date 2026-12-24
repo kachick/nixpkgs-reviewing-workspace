@@ -29,8 +29,7 @@ var NixByAssetName = map[string]NixSystem{
 var assetRegex = regexp.MustCompile(`nixpkgs-review-files-.*`)
 
 func extractAssetName(path string) string {
-	parts := strings.Split(path, "/")
-	for _, part := range parts {
+	for part := range strings.SplitSeq(path, "/") {
 		if assetRegex.MatchString(part) {
 			for assetName := range NixByAssetName {
 				if strings.Contains(part, assetName) {

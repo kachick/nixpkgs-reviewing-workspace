@@ -3,9 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
-
-	"github.com/google/go-cmp/cmp"
 )
 
 func TestAssetNameFor(t *testing.T) {
@@ -73,8 +72,8 @@ func TestDetermineDownloadArgs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gotArgs, gotUnknown := determineDownloadArgs(tt.runID, tt.tempDir, tt.currentAssetName, tt.all)
-			if diff := cmp.Diff(tt.wantArgs, gotArgs); diff != "" {
-				t.Errorf("determineDownloadArgs() args mismatch (-want +got):\n%s", diff)
+			if !slices.Equal(gotArgs, tt.wantArgs) {
+				t.Errorf("determineDownloadArgs() args = %q, want %q", gotArgs, tt.wantArgs)
 			}
 			if gotUnknown != tt.wantUnknown {
 				t.Errorf("determineDownloadArgs() isUnknownArch = %v, want %v", gotUnknown, tt.wantUnknown)
@@ -151,8 +150,8 @@ func TestAppendFooter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := appendFooter(tt.report, tt.runURL, tt.version)
-			if diff := cmp.Diff(tt.want, got); diff != "" {
-				t.Errorf("appendFooter() mismatch (-want +got):\n%s", diff)
+			if got != tt.want {
+				t.Errorf("appendFooter() = %q, want %q", got, tt.want)
 			}
 		})
 	}

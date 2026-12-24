@@ -17,7 +17,7 @@ tasks:
 
   test:
     cmds:
-      - go test ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...
+      - CGO_ENABLED=0 go test ./...
 
   fmt:
     cmds:
@@ -25,7 +25,10 @@ tasks:
 
   lint:
     cmds:
-      - go vet ./pkgs/resume/... ./pkgs/wait-job/... ./pkgs/watch-report/...
+      - CGO_ENABLED=0 go vet ./...
+      - CGO_ENABLED=0 go fix -diff ./...
+      - CGO_ENABLED=0 go mod tidy -diff
+      - CGO_ENABLED=0 go run ./cmd/repocheck
       - dprint check
       - typos . .github
       - zizmor --pedantic .

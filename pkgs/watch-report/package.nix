@@ -1,18 +1,29 @@
 {
   buildGo127Module,
-  makeWrapper,
+  makeBinaryWrapper,
   lib,
   gh,
 }:
 buildGo127Module {
   pname = "watch-report";
   version = "0.1.0";
-  src = ./.;
+
+  __structuredAttrs = true;
+
+  src = lib.fileset.toSource {
+    root = ../../.;
+    fileset = lib.fileset.unions [
+      ../../go.mod
+      ./.
+    ];
+  };
 
   vendorHash = null;
 
+  subPackages = [ "pkgs/watch-report" ];
+
   nativeBuildInputs = [
-    makeWrapper
+    makeBinaryWrapper
   ];
 
   postInstall = ''
@@ -23,6 +34,8 @@ buildGo127Module {
         ]
       }
   '';
+
+  env.CGO_ENABLED = "0";
 
   meta = {
     description = "Watch nixpkgs-review jobs and update a report issue as results arrive";

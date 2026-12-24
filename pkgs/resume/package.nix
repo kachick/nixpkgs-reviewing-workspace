@@ -1,6 +1,6 @@
 {
   buildGo127Module,
-  makeWrapper,
+  makeBinaryWrapper,
   lib,
   gh,
   coreutils,
@@ -9,12 +9,23 @@
 buildGo127Module {
   pname = "resume";
   version = "0.1.0";
-  src = ./.;
 
-  vendorHash = "sha256-uPqabZgQGQulf+F3BvMLhv4O0h5jOq12F7K60u5xjtA=";
+  __structuredAttrs = true;
+
+  src = lib.fileset.toSource {
+    root = ../../.;
+    fileset = lib.fileset.unions [
+      ../../go.mod
+      ./.
+    ];
+  };
+
+  vendorHash = null;
+
+  subPackages = [ "pkgs/resume" ];
 
   nativeBuildInputs = [
-    makeWrapper
+    makeBinaryWrapper
   ];
 
   postInstall = ''
@@ -27,6 +38,8 @@ buildGo127Module {
         ]
       }
   '';
+
+  env.CGO_ENABLED = "0";
 
   meta = {
     description = "Resume to track a running job in console";

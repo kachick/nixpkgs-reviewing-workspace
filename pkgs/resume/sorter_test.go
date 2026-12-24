@@ -1,9 +1,8 @@
 package main
 
 import (
+	"slices"
 	"testing"
-
-	"github.com/google/go-cmp/cmp"
 )
 
 func TestSortPaths(t *testing.T) {
@@ -21,8 +20,8 @@ func TestSortPaths(t *testing.T) {
 
 	SortPaths(paths)
 
-	if diff := cmp.Diff(expected, paths); diff != "" {
-		t.Errorf("SortPaths() mismatch (-want +got):\n%s", diff)
+	if !slices.Equal(paths, expected) {
+		t.Errorf("SortPaths() = %q, want %q", paths, expected)
 	}
 }
 
@@ -43,7 +42,7 @@ func TestSortPaths_DarwinSandboxVariants(t *testing.T) {
 
 	SortPaths(paths)
 
-	if diff := cmp.Diff(expected, paths); diff != "" {
-		t.Errorf("SortPaths() mismatch (-want +got):\n%s", diff)
+	if !slices.Equal(paths, expected) {
+		t.Errorf("SortPaths() = %q, want %q", paths, expected)
 	}
 }

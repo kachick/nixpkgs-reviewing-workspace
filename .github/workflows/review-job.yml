@@ -128,7 +128,7 @@ jobs:
           mkdir -p "${CACHE_DIR}/nixpkgs-review"
           nixpkgs-review --version | tee "${CACHE_DIR}/nixpkgs-review/nixpkgs-review-version.txt"
 
-      - name: Run binary-cached nixpkgs-review
+      - name: Run nixpkgs-review from nixpkgs
         env:
           # https://github.com/Mic92/nixpkgs-review/blob/055465e55d131ffb1e1617f46d3bade0b87bbe69/README.md?plain=1#L239-L260
           GITHUB_TOKEN: '${{ github.token }}'

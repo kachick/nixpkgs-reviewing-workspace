@@ -165,46 +165,27 @@ jobs:
       actions: read # Poll the current run's jobs API to check sandbox=true status
     timeout-minutes: 360
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.work'
+          cache: false
+
       - name: Wait until aarch64-darwin (sandbox=true) leaves queue
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          set -euo pipefail
-          poll_interval=30
-          max_consecutive_errors=5
-          consecutive_errors=0
-
-          while true; do
-            if ! jobs_json="$(gh api -X GET "repos/${REPO}/actions/runs/${RUN_ID}/jobs" --paginate --slurp)"; then
-              consecutive_errors=$((consecutive_errors + 1))
-              echo "Failed to fetch jobs (${consecutive_errors}/${max_consecutive_errors})" >&2
-              if [ "$consecutive_errors" -ge "$max_consecutive_errors" ]; then
-                exit 1
-              fi
-              sleep "$poll_interval"
-              continue
-            fi
-
-            consecutive_errors=0
-            status="$(printf '%s\n' "$jobs_json" | jq -r '
-              [.[].jobs[] | select((.name | startswith("review")) and (.name | contains("aarch64-darwin (sandbox=true)")))]
-              | first
-              | .status // "missing"
-            ')"
-            echo "aarch64-darwin (sandbox=true) status: ${status}"
-
-            case "$status" in
-              in_progress | completed)
-                echo "Proceeding to queue aarch64-darwin (sandbox=false)."
-                exit 0
-                ;;
-              *)
-                sleep "$poll_interval"
-                ;;
-            esac
-          done
+          go run ./pkgs/wait-job \
+            -repo "$REPO" \
+            -run-id "$RUN_ID" \
+            -job-prefix 'review' \
+            -job-contains 'aarch64-darwin (sandbox=true)'
 
   review-darwin-relaxed:
     name: review

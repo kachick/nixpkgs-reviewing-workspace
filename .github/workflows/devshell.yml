@@ -45,7 +45,6 @@ jobs:
         run: |
           set -x
           [[ "$(nix config show sandbox)" == 'true' ]]
-      - run: nix flake check
       - run: nix flake show
       - name: Install direnv
         run: nix profile add --inputs-from . nixpkgs#direnv

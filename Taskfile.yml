@@ -32,5 +32,6 @@ tasks:
       - dprint check
       - typos . .github
       - zizmor --pedantic .
+      - gh-actions-lock --verify
       - nix flake check
       - ghadiag

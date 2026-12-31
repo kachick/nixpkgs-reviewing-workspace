@@ -78,12 +78,12 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
           # Why not cache: true: go.mod has no third-party dependencies, so module caching adds overhead with no benefit.
@@ -142,12 +142,12 @@ jobs:
       actions: read # Poll the current run's jobs API to check sandbox=true status
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: 'go.mod'
           # Why not cache: true: go.mod has no third-party dependencies, so module caching adds overhead with no benefit.
@@ -194,11 +194,11 @@ jobs:
       issues: write # Create, update, and close the live report issue
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
+      - uses: NixOS/nix-installer-action@v1.1.1
         with:
           extra-conf: |
             extra-substituters = https://kachick.cachix.org

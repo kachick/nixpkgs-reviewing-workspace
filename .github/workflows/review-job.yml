@@ -56,7 +56,7 @@ jobs:
           echo "cache_dir=${XDG_CACHE_HOME:-${HOME}/.cache}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Checkout this repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           path: '.repo-to-get-flake-lock'
           persist-credentials: false
@@ -67,7 +67,7 @@ jobs:
           mkdir -p "$(dirname "$target_path")"
           mv .repo-to-get-flake-lock "$target_path"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           repository: 'NixOS/nixpkgs'
           persist-credentials: false
@@ -76,7 +76,7 @@ jobs:
         # Often needed for debugging purpose. See GH-26 https://github.com/Mic92/nixpkgs-review/pull/426/files#diff-068fea7dedadb885b7dcccc0fe1bc843caa6f1da0c6622ee7a7d56e99c31475aR598-R606
         run: git rev-parse --is-shallow-repository
 
-      - uses: NixOS/nix-installer-action@a327cb1833c3e1477682d112e58a40b219d22b78 # v1.1.1
+      - uses: NixOS/nix-installer-action@v1.1.1
         with:
           # Do not add extra-substituters with Cachix here.
           # If Cachix is configured as a substituter, nixpkgs-review will
@@ -203,7 +203,7 @@ jobs:
             -cache-dir "$CACHE_DIR"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: 'nixpkgs-review-files-pr-${{ inputs.pr-number }}-${{ inputs.asset-name }}'
           path: '${{ steps.get-meta.outputs.cache_dir }}/nixpkgs-review/'

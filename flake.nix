@@ -71,6 +71,7 @@
                 hydra-check
 
                 zizmor
+                gh-actions-lock
               ])
               ++ [
                 ghadiag.packages.${system}.default

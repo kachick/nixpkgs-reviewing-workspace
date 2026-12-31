@@ -399,7 +399,7 @@ func sanitizeCache(cacheDir string, logw io.Writer) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "Usage: review-helper <run|annotate-darwin|write-summary|sanitize-cache> [flags]")
+		fmt.Fprintln(os.Stderr, "Usage: review-helper <run|annotate-darwin|record-trees|write-summary|sanitize-cache> [flags]")
 		os.Exit(2)
 	}
 
@@ -434,6 +434,22 @@ func main() {
 		}
 		if err := annotateDarwinReports(*cacheDir, *sandbox); err != nil {
 			fmt.Fprintf(os.Stderr, "review-helper annotate-darwin: %v\n", err)
+			os.Exit(1)
+		}
+
+	case "record-trees":
+		fs := flag.NewFlagSet("record-trees", flag.ExitOnError)
+		cacheDir := fs.String("cache-dir", "", "XDG cache directory")
+		platform := fs.String("platform", "", "Platform label for this job")
+		maxLines := fs.Int("max-lines", defaultMaxTreeLines, "Maximum tree entries per package")
+		_ = fs.Parse(args)
+
+		if *cacheDir == "" || *platform == "" {
+			fmt.Fprintln(os.Stderr, "review-helper record-trees: -cache-dir and -platform are required")
+			os.Exit(2)
+		}
+		if err := recordPackageTrees(context.Background(), *cacheDir, *platform, *maxLines, queryNixRequisites); err != nil {
+			fmt.Fprintf(os.Stderr, "review-helper record-trees: %v\n", err)
 			os.Exit(1)
 		}
 

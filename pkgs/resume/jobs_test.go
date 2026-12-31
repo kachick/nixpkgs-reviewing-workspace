@@ -51,7 +51,7 @@ func TestAppendIncompleteJobs(t *testing.T) {
 		failed := []runJob{
 			{Name: "review / aarch64-darwin (sandbox=true)", Status: "completed", Conclusion: "cancelled", URL: "https://example.com/3"},
 		}
-		want := "hello world\n\n---\n\n[Built in this run](https://example.com/run)\n\nMissing results from these jobs:\n\n- [review / aarch64-darwin (sandbox=true)](https://example.com/3): cancelled\n"
+		want := "hello world\n\n---\n\n[Built in this run](https://example.com/run)\n\n---\n\n<!-- Workspace-only notes below. Do not paste upstream. -->\n\n## Workspace Info (Do not paste upstream)\n\n### Incomplete Jobs\n\nMissing results from these jobs:\n\n- [review / aarch64-darwin (sandbox=true)](https://example.com/3): cancelled\n"
 		if got := appendIncompleteJobs(report, failed, nil); got != want {
 			t.Errorf("appendIncompleteJobs() = %q, want %q", got, want)
 		}
@@ -64,7 +64,7 @@ func TestAppendIncompleteJobs(t *testing.T) {
 		pending := []runJob{
 			{Name: "review / aarch64-darwin (sandbox=true)", Status: "queued", URL: "https://example.com/3"},
 		}
-		want := "hello world\n\n---\n\n[Built in this run](https://example.com/run)\n\nMissing results from these jobs:\n\n- [review / x86_64-linux](https://example.com/2): failure\n\nStill running or queued:\n\n- [review / aarch64-darwin (sandbox=true)](https://example.com/3): queued\n"
+		want := "hello world\n\n---\n\n[Built in this run](https://example.com/run)\n\n---\n\n<!-- Workspace-only notes below. Do not paste upstream. -->\n\n## Workspace Info (Do not paste upstream)\n\n### Incomplete Jobs\n\nMissing results from these jobs:\n\n- [review / x86_64-linux](https://example.com/2): failure\n\nStill running or queued:\n\n- [review / aarch64-darwin (sandbox=true)](https://example.com/3): queued\n"
 		if got := appendIncompleteJobs(report, failed, pending); got != want {
 			t.Errorf("appendIncompleteJobs() = %q, want %q", got, want)
 		}

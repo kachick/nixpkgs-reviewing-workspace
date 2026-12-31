@@ -205,3 +205,22 @@ func TestWatchAndUpdateBlocksLeak(t *testing.T) {
 		t.Errorf("expected only issue link summary when leak detected, got %+v", summaries)
 	}
 }
+
+func TestFormatStatusBodySeparatesWorkspaceInfo(t *testing.T) {
+	got := formatStatusBody(
+		"Waiting...",
+		"https://example.com/run/1",
+		[]runJob{{Name: "review / x86_64-linux", HTMLURL: "https://example.com/j/1", Conclusion: "failure"}},
+		[]runJob{{Name: "review / aarch64-linux", HTMLURL: "https://example.com/j/2", Status: "queued"}},
+	)
+	for _, want := range []string{
+		"Waiting...\n\n---\n\n[Built in this run](https://example.com/run/1)\n\n---\n\n<!-- Workspace-only notes below. Do not paste upstream. -->\n\n## Workspace Info (Do not paste upstream)",
+		"### Incomplete Jobs",
+		"- [review / x86_64-linux](https://example.com/j/1): failure",
+		"- [review / aarch64-linux](https://example.com/j/2): queued",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("formatStatusBody() missing %q:\n%s", want, got)
+		}
+	}
+}

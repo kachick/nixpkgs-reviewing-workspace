@@ -157,6 +157,15 @@ jobs:
             -cache-dir "$CACHE_DIR" \
             -sandbox "$MATRIX_SANDBOX"
 
+      - name: Record package output trees
+        env:
+          CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}
+          PLATFORM_NAME: ${{ inputs.name }}
+        run: |
+          "${RUNNER_TEMP}/review-helper-pkg/bin/review-helper" record-trees \
+            -cache-dir "$CACHE_DIR" \
+            -platform "$PLATFORM_NAME"
+
       - name: Scan review directory for secret leaks
         env:
           CACHE_DIR: ${{ steps.get-meta.outputs.cache_dir }}

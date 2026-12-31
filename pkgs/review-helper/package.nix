@@ -12,6 +12,7 @@ buildGo127Module {
     root = ../../.;
     fileset = lib.fileset.unions [
       ../../go.mod
+      ../../internal/reviewmeta
       ../../internal/shellwords
       ./.
     ];

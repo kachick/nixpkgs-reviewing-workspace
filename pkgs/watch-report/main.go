@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/kachick/nixpkgs-reviewing-workspace/internal/reviewmeta"
 )
 
 type jobsPage struct {
@@ -137,26 +139,23 @@ func buildRunURL(serverURL, repo, runID string) string {
 	return fmt.Sprintf("%s/%s/actions/runs/%s", strings.TrimRight(serverURL, "/"), repo, runID)
 }
 
-func formatStatusBody(message, runURL string, failed, pending []runJob) string {
-	var b strings.Builder
-	b.WriteString(message)
-	b.WriteString("\n\n---\n\n[Built in this run](")
-	b.WriteString(runURL)
-	b.WriteString(")\n")
+func toJobStatuses(jobs []runJob) []reviewmeta.JobStatus {
+	out := make([]reviewmeta.JobStatus, 0, len(jobs))
+	for _, job := range jobs {
+		out = append(out, reviewmeta.JobStatus{
+			Name:       job.Name,
+			URL:        job.HTMLURL,
+			Status:     job.Status,
+			Conclusion: job.Conclusion,
+		})
+	}
+	return out
+}
 
-	if len(failed) > 0 {
-		b.WriteString("\nMissing results from these jobs:\n\n")
-		for _, job := range failed {
-			fmt.Fprintf(&b, "- [%s](%s): %s\n", job.Name, job.HTMLURL, job.Conclusion)
-		}
-	}
-	if len(pending) > 0 {
-		b.WriteString("\nStill running or queued:\n\n")
-		for _, job := range pending {
-			fmt.Fprintf(&b, "- [%s](%s): %s\n", job.Name, job.HTMLURL, job.Status)
-		}
-	}
-	return b.String()
+func formatStatusBody(message, runURL string, failed, pending []runJob) string {
+	base := fmt.Sprintf("%s\n\n---\n\n[Built in this run](%s)\n", message, runURL)
+	jobsSection := reviewmeta.FormatIncompleteJobsSection(toJobStatuses(failed), toJobStatuses(pending))
+	return reviewmeta.AppendWorkspaceSection(base, jobsSection)
 }
 
 func isLeakError(err error) bool {

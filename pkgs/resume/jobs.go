@@ -2,9 +2,10 @@ package main
 
 import (
 	"encoding/json/v2"
-	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/kachick/nixpkgs-reviewing-workspace/internal/reviewmeta"
 )
 
 type runJob struct {
@@ -52,25 +53,22 @@ func fetchIncompleteJobs(runID string) (failed []runJob, pending []runJob, err e
 	return parseIncompleteJobs(out)
 }
 
-func appendIncompleteJobs(report string, failed, pending []runJob) string {
-	if len(failed) == 0 && len(pending) == 0 {
-		return report
+func toJobStatuses(jobs []runJob) []reviewmeta.JobStatus {
+	out := make([]reviewmeta.JobStatus, 0, len(jobs))
+	for _, job := range jobs {
+		out = append(out, reviewmeta.JobStatus{
+			Name:       job.Name,
+			URL:        job.URL,
+			Status:     job.Status,
+			Conclusion: job.Conclusion,
+		})
 	}
+	return out
+}
 
-	var builder strings.Builder
-	builder.WriteString(strings.TrimRight(report, "\n"))
-	builder.WriteByte('\n')
-	if len(failed) > 0 {
-		builder.WriteString("\nMissing results from these jobs:\n\n")
-		for _, job := range failed {
-			fmt.Fprintf(&builder, "- [%s](%s): %s\n", job.Name, job.URL, job.Conclusion)
-		}
-	}
-	if len(pending) > 0 {
-		builder.WriteString("\nStill running or queued:\n\n")
-		for _, job := range pending {
-			fmt.Fprintf(&builder, "- [%s](%s): %s\n", job.Name, job.URL, job.Status)
-		}
-	}
-	return builder.String()
+func appendIncompleteJobs(report string, failed, pending []runJob) string {
+	return reviewmeta.AppendWorkspaceSection(
+		report,
+		reviewmeta.FormatIncompleteJobsSection(toJobStatuses(failed), toJobStatuses(pending)),
+	)
 }

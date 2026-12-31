@@ -15,6 +15,7 @@ buildGo127Module {
     fileset = lib.fileset.unions [
       ../../go.mod
       ../../internal/nixexpr
+      ../../internal/reviewmeta
       ./.
     ];
   };

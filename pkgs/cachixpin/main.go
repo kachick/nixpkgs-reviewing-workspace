@@ -9,15 +9,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/kachick/nixpkgs-reviewing-workspace/internal/nixexpr"
+	"github.com/kachick/nixpkgs-reviewing-workspace/internal/reviewmeta"
 )
 
 const defaultMaxBytes int64 = 2 * 1024 * 1024 * 1024 // 2 GiB
@@ -45,11 +44,6 @@ func (defaultRunner) RunInteractive(ctx context.Context, name string, args ...st
 	return cmd.Run()
 }
 
-type farmEntry struct {
-	name      string
-	storePath string
-}
-
 func buildFlakeLinkFarmExpr(repoRoot, pinName string) string {
 	cleanPath := filepath.Clean(repoRoot)
 	return fmt.Sprintf(`let
@@ -63,12 +57,12 @@ in
 	)
 }
 
-func buildEntriesLinkFarmExpr(flakeDir, pinName string, entries []farmEntry) string {
+func buildEntriesLinkFarmExpr(flakeDir, pinName string, entries []reviewmeta.StoreEntry) string {
 	var items strings.Builder
 	for _, entry := range entries {
 		fmt.Fprintf(&items, "    { name = %s; path = builtins.storePath %s; }\n",
-			nixexpr.QuoteString(entry.name),
-			nixexpr.QuoteString(entry.storePath),
+			nixexpr.QuoteString(entry.Name),
+			nixexpr.QuoteString(entry.StorePath),
 		)
 	}
 	return fmt.Sprintf(`let
@@ -130,34 +124,6 @@ func computeTotalNARSize(ctx context.Context, runner commandRunner, storePaths [
 	return parsePathInfoSizes(stdout)
 }
 
-func filterRootTargets(uniqueTargets []string, requisites map[string]map[string]struct{}) []string {
-	if len(uniqueTargets) <= 1 {
-		return uniqueTargets
-	}
-
-	var roots []string
-	for _, target := range uniqueTargets {
-		reqs := requisites[target]
-		dependsOnOther := false
-		for _, other := range uniqueTargets {
-			if other == target {
-				continue
-			}
-			if _, ok := reqs[other]; ok {
-				dependsOnOther = true
-				break
-			}
-		}
-		if !dependsOnOther {
-			roots = append(roots, target)
-		}
-	}
-	if len(roots) == 0 {
-		return uniqueTargets
-	}
-	return roots
-}
-
 func reviewPinName(prNumber, reviewArgs string) (string, bool) {
 	if prNumber != "" {
 		return "review-nixpkgs-" + prNumber, true
@@ -180,104 +146,53 @@ func sanitizePinRef(ref string) string {
 	}, ref)
 }
 
-func findFirstResultsDir(cacheDir string) (string, error) {
-	root := filepath.Join(cacheDir, "nixpkgs-review")
-	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-
-	var dirs []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && d.Name() == "results" {
-			dirs = append(dirs, path)
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	if len(dirs) == 0 {
-		return "", nil
-	}
-	slices.Sort(dirs)
-	return dirs[0], nil
-}
-
-func collectEntriesFromPaths(paths []string) ([]farmEntry, []string, error) {
-	slices.Sort(paths)
-	var entries []farmEntry
-	seen := make(map[string]struct{})
-	var uniquePaths []string
-
-	for _, item := range paths {
-		if _, err := os.Stat(item); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return nil, nil, err
-		}
-		target, err := filepath.EvalSymlinks(item)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return nil, nil, err
-		}
-		entries = append(entries, farmEntry{
-			name:      filepath.Base(item),
-			storePath: target,
-		})
-		if _, ok := seen[target]; !ok {
-			seen[target] = struct{}{}
-			uniquePaths = append(uniquePaths, target)
-		}
-	}
-	slices.Sort(uniquePaths)
-	return entries, uniquePaths, nil
-}
-
 func pushAndPinEntries(
 	ctx context.Context,
 	runner commandRunner,
 	cache, pinName, flakeDir string,
 	keepDays int,
 	maxBytes int64,
-	entries []farmEntry,
+	entries []reviewmeta.StoreEntry,
 	uniquePaths []string,
 	logw io.Writer,
-) error {
+) (reviewmeta.CachixPushMeta, error) {
+	meta := reviewmeta.CachixPushMeta{
+		Cache: cache,
+		Pin:   pinName,
+	}
+
 	totalBytes, err := computeTotalNARSize(ctx, runner, uniquePaths)
 	if err != nil {
-		return err
+		return meta, err
 	}
 	if totalBytes > maxBytes {
-		fmt.Fprintf(logw, "::warning::Skipping Cachix push: total package size (%d bytes) exceeds %d byte limit\n", totalBytes, maxBytes)
-		return nil
+		reason := fmt.Sprintf("total package size (%d bytes) exceeds %d byte limit", totalBytes, maxBytes)
+		fmt.Fprintf(logw, "::warning::Skipping Cachix push: %s\n", reason)
+		meta.SkippedReason = reason
+		return meta, nil
 	}
 
 	absFlake, err := filepath.Abs(flakeDir)
 	if err != nil {
-		return fmt.Errorf("resolve flake dir: %w", err)
+		return meta, fmt.Errorf("resolve flake dir: %w", err)
 	}
 	expr := buildEntriesLinkFarmExpr(absFlake, pinName, entries)
 	linkFarmPath, err := buildNixExpr(ctx, runner, expr)
 	if err != nil {
-		return err
+		return meta, err
 	}
 
 	pushArgs := append([]string{"push", cache, linkFarmPath}, uniquePaths...)
 	if err := runner.RunInteractive(ctx, "cachix", pushArgs...); err != nil {
-		return fmt.Errorf("cachix push failed: %w", err)
+		return meta, fmt.Errorf("cachix push failed: %w", err)
 	}
 	if err := runner.RunInteractive(ctx, "cachix", "pin", cache, pinName, linkFarmPath, "--keep-days", strconv.Itoa(keepDays)); err != nil {
-		return fmt.Errorf("cachix pin failed: %w", err)
+		return meta, fmt.Errorf("cachix pin failed: %w", err)
 	}
-	return nil
+
+	meta.LinkFarm = linkFarmPath
+	meta.Packages = entries
+	return meta, nil
 }
 
 type flakeOptions struct {
@@ -336,7 +251,7 @@ func runReviewPush(ctx context.Context, opts reviewOptions, runner commandRunner
 		return nil
 	}
 
-	resultsDir, err := findFirstResultsDir(opts.cacheDir)
+	resultsDir, err := reviewmeta.FindFirstResultsDir(opts.cacheDir)
 	if err != nil {
 		return err
 	}
@@ -345,16 +260,13 @@ func runReviewPush(ctx context.Context, opts reviewOptions, runner commandRunner
 		return nil
 	}
 
-	dirEntries, err := os.ReadDir(resultsDir)
-	if err != nil {
-		return err
-	}
-	itemPaths := make([]string, 0, len(dirEntries))
-	for _, de := range dirEntries {
-		itemPaths = append(itemPaths, filepath.Join(resultsDir, de.Name()))
-	}
-
-	entries, uniquePaths, err := collectEntriesFromPaths(itemPaths)
+	entries, uniquePaths, err := reviewmeta.ResolveRootEntries(ctx, resultsDir, func(ctx context.Context, target string) ([]string, error) {
+		stdout, stderr, err := runner.RunCapture(ctx, "nix-store", "-q", "--requisites", target)
+		if err != nil {
+			return nil, fmt.Errorf("nix-store --requisites %s failed: %w (%s)", target, err, strings.TrimSpace(string(stderr)))
+		}
+		return strings.Fields(string(stdout)), nil
+	})
 	if err != nil {
 		return err
 	}
@@ -363,42 +275,21 @@ func runReviewPush(ctx context.Context, opts reviewOptions, runner commandRunner
 		return nil
 	}
 
-	if len(uniquePaths) > 1 {
-		reqs := make(map[string]map[string]struct{}, len(uniquePaths))
-		for _, target := range uniquePaths {
-			stdout, stderr, err := runner.RunCapture(ctx, "nix-store", "-q", "--requisites", target)
-			if err != nil {
-				return fmt.Errorf("nix-store --requisites %s failed: %w (%s)", target, err, strings.TrimSpace(string(stderr)))
-			}
-			set := make(map[string]struct{})
-			for f := range strings.FieldsSeq(string(stdout)) {
-				set[f] = struct{}{}
-			}
-			reqs[target] = set
-		}
-
-		rootTargets := filterRootTargets(uniquePaths, reqs)
-		keepSet := make(map[string]struct{}, len(rootTargets))
-		for _, t := range rootTargets {
-			keepSet[t] = struct{}{}
-		}
-		filteredEntries := make([]farmEntry, 0, len(entries))
-		for _, e := range entries {
-			if _, ok := keepSet[e.storePath]; ok {
-				filteredEntries = append(filteredEntries, e)
-			}
-		}
-		entries = filteredEntries
-		uniquePaths = rootTargets
-	}
-
 	pinName, ok := reviewPinName(opts.prNumber, opts.reviewArgs)
 	if !ok {
 		fmt.Fprintln(logw, "::warning::Neither PR_NUMBER nor REVIEW_ARGS is provided. Skipping Cachix pin.")
 		return nil
 	}
 
-	return pushAndPinEntries(ctx, runner, opts.cache, pinName, opts.flakeDir, opts.keepDays, opts.maxBytes, entries, uniquePaths, logw)
+	meta, err := pushAndPinEntries(ctx, runner, opts.cache, pinName, opts.flakeDir, opts.keepDays, opts.maxBytes, entries, uniquePaths, logw)
+	if err != nil {
+		return err
+	}
+	metaPath := filepath.Join(opts.cacheDir, "nixpkgs-review", reviewmeta.CachixMetaFileName)
+	if err := reviewmeta.WriteJSON(metaPath, &meta); err != nil {
+		return fmt.Errorf("write cachix metadata: %w", err)
+	}
+	return nil
 }
 
 type buildOptions struct {
@@ -422,7 +313,7 @@ func runBuildPush(ctx context.Context, opts buildOptions, runner commandRunner, 
 	if err != nil {
 		return err
 	}
-	entries, uniquePaths, err := collectEntriesFromPaths(matches)
+	entries, uniquePaths, err := reviewmeta.CollectEntriesFromPaths(matches)
 	if err != nil {
 		return err
 	}
@@ -432,7 +323,8 @@ func runBuildPush(ctx context.Context, opts buildOptions, runner commandRunner, 
 	}
 
 	pinName := fmt.Sprintf("build-%s-%s", opts.packageName, sanitizePinRef(opts.ref))
-	return pushAndPinEntries(ctx, runner, opts.cache, pinName, opts.flakeDir, opts.keepDays, opts.maxBytes, entries, uniquePaths, logw)
+	_, err = pushAndPinEntries(ctx, runner, opts.cache, pinName, opts.flakeDir, opts.keepDays, opts.maxBytes, entries, uniquePaths, logw)
+	return err
 }
 
 func main() {

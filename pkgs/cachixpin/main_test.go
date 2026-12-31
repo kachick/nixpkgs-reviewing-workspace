@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kachick/nixpkgs-reviewing-workspace/internal/reviewmeta"
 )
 
 type fakeRunner struct {
@@ -26,24 +28,6 @@ func (f *fakeRunner) RunCapture(_ context.Context, name string, args ...string) 
 func (f *fakeRunner) RunInteractive(_ context.Context, name string, args ...string) error {
 	f.interactiveLogs = append(f.interactiveLogs, name+" "+strings.Join(args, " "))
 	return nil
-}
-
-func TestFilterRootTargets(t *testing.T) {
-	a := "/nix/store/aaaa-root"
-	b := "/nix/store/bbbb-downstream"
-	c := "/nix/store/cccc-independent"
-
-	reqs := map[string]map[string]struct{}{
-		a: {a: {}},
-		b: {a: {}, b: {}},
-		c: {c: {}},
-	}
-
-	got := filterRootTargets([]string{a, b, c}, reqs)
-	want := []string{a, c}
-	if !slices.Equal(got, want) {
-		t.Errorf("filterRootTargets() = %v, want %v", got, want)
-	}
 }
 
 func TestParsePathInfoSizes(t *testing.T) {
@@ -175,6 +159,71 @@ func TestRunReviewPushFiltersDownstreamAndPins(t *testing.T) {
 	}
 	if !slices.Equal(runner.interactiveLogs, wantCalls) {
 		t.Errorf("interactiveLogs = %v, want %v", runner.interactiveLogs, wantCalls)
+	}
+
+	metaPath := filepath.Join(cacheDir, "nixpkgs-review", reviewmeta.CachixMetaFileName)
+	meta, err := reviewmeta.ReadJSON[reviewmeta.CachixPushMeta](metaPath)
+	if err != nil {
+		t.Fatalf("ReadJSON(%s) error = %v", metaPath, err)
+	}
+	if meta.Cache != "kachick" || meta.Pin != "review-nixpkgs-100" || meta.LinkFarm != "/nix/store/1111-review-nixpkgs-100" {
+		t.Errorf("meta = %+v", meta)
+	}
+	wantPkgs := []reviewmeta.StoreEntry{{Name: "root", StorePath: realRoot}}
+	if !slices.Equal(meta.Packages, wantPkgs) {
+		t.Errorf("meta.Packages = %+v, want %+v", meta.Packages, wantPkgs)
+	}
+}
+
+func TestRunReviewPushRecordsSkipReasonOverSizeLimit(t *testing.T) {
+	base := t.TempDir()
+	cacheDir := filepath.Join(base, "cache")
+	resultsDir := filepath.Join(cacheDir, "nixpkgs-review", "pr-101", "results")
+	if err := os.MkdirAll(resultsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	target := filepath.Join(base, "huge-pkg")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(resultsDir, "huge")); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := &fakeRunner{
+		captureFunc: func(name string, args ...string) ([]byte, []byte, error) {
+			if name == "nix" && args[0] == "path-info" {
+				return []byte(target + " 9999\n"), nil, nil
+			}
+			return nil, nil, fmt.Errorf("unexpected call: %s %v", name, args)
+		},
+	}
+
+	var logs bytes.Buffer
+	err := runReviewPush(context.Background(), reviewOptions{
+		cache:     "kachick",
+		cacheDir:  cacheDir,
+		flakeDir:  base,
+		prNumber:  "101",
+		keepDays:  21,
+		maxBytes:  1000,
+		authToken: "dummy-token",
+	}, runner, &logs)
+	if err != nil {
+		t.Fatalf("runReviewPush() error = %v", err)
+	}
+
+	metaPath := filepath.Join(cacheDir, "nixpkgs-review", reviewmeta.CachixMetaFileName)
+	meta, err := reviewmeta.ReadJSON[reviewmeta.CachixPushMeta](metaPath)
+	if err != nil {
+		t.Fatalf("ReadJSON(%s) error = %v", metaPath, err)
+	}
+	if meta.LinkFarm != "" || len(meta.Packages) != 0 {
+		t.Errorf("expected empty push paths on skip, got %+v", meta)
+	}
+	if !strings.Contains(meta.SkippedReason, "9999 bytes") {
+		t.Errorf("SkippedReason = %q, want size limit reason", meta.SkippedReason)
 	}
 }
 

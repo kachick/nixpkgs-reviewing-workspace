@@ -195,12 +195,20 @@ func main() {
 	}
 	finalReport = appendFooter(finalReport, runURL, reviewVersion)
 
-	// Only warn on errors because the job list is a hint. Failing here would drop the reports already collected.
+	// Only warn on errors because workspace notes are hints. Failing here would drop the reports already collected.
 	failedJobs, pendingJobs, err := fetchIncompleteJobs(runID)
 	if err != nil {
 		log.Printf("Warning: failed to list incomplete jobs: %v", err)
 	}
-	finalReport = appendIncompleteJobs(finalReport, failedJobs, pendingJobs)
+	cachixMetas, err := findCachixMeta(tempDir)
+	if err != nil {
+		log.Printf("Warning: failed to read Cachix metadata: %v", err)
+	}
+	platformTrees, err := findPlatformTrees(tempDir)
+	if err != nil {
+		log.Printf("Warning: failed to read package trees: %v", err)
+	}
+	finalReport = appendWorkspaceInfo(finalReport, failedJobs, pendingJobs, cachixMetas, platformTrees)
 
 	checker := &BetterleaksChecker{}
 	if err := checker.Check(context.Background(), finalReport); err != nil {

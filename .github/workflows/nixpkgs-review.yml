@@ -138,6 +138,7 @@ jobs:
     if: ${{ inputs.aarch64-darwin && inputs.aarch64-darwin-relaxed }}
     runs-on: ubuntu-26.04
     permissions:
+      contents: read
       actions: read # Poll the current run's jobs API to check sandbox=true status
     timeout-minutes: 360
     steps:
@@ -188,6 +189,7 @@ jobs:
     if: ${{ !cancelled() && needs.setup.result == 'success' }}
     runs-on: ubuntu-26.04
     permissions:
+      contents: read
       actions: read # Poll jobs and download artifacts from this run
       issues: write # Create, update, and close the live report issue
     timeout-minutes: 360

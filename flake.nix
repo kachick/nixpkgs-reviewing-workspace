@@ -2,11 +2,16 @@
   inputs = {
     # Prefer nixpkgs- rather than nixos- for darwin
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
+    ghadiag = {
+      url = "github:kachick/ghadiag";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
     {
       nixpkgs,
+      ghadiag,
       self,
       ...
     }:
@@ -41,9 +46,8 @@
               self.packages.${system}.resume
             ];
 
-            buildInputs = (
-              with pkgs;
-              [
+            buildInputs =
+              (with pkgs; [
                 bashInteractive
                 coreutils # mktemp
                 nixd
@@ -67,10 +71,10 @@
                 hydra-check
 
                 zizmor
-                nodejs_26
-                pnpm
-              ]
-            );
+              ])
+              ++ [
+                ghadiag.packages.${system}.default
+              ];
           };
         }
       );
